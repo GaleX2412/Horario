@@ -1,0 +1,68 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nuestro horario</title>
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icono.png">
+<meta name="theme-color" content="#6d1f4f"><meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px system-ui,sans-serif;background:#f8f0fa;color:#2a0f2e}
+header{background:linear-gradient(135deg,#4c1d6e,#7b1e3f);color:#fff;padding:24px 16px;text-align:center}
+main{max-width:520px;margin:auto;padding:12px}
+button,input,select{font:inherit;padding:10px;border-radius:12px;border:1px solid #c9a8d4;background:#fff;color:#2a0f2e;width:100%}
+.tabs{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.tabs button{padding:8px 0}
+button.on,.main{background:#6d1f4f;color:#fff}
+.it{display:block;text-align:left;margin-top:8px;border-left:6px solid}
+.card{background:#fff;border-radius:16px;padding:12px;margin-top:16px}
+dialog{border:0;border-radius:16px;width:90vw;max-width:360px}dialog>*{margin-top:8px}
+[hidden]{display:none!important}
+</style></head><body>
+<header><div style="font-size:32px">⚜️ 🌸 ⚜️</div><p>Un día a la vez, mi futura doctora. No olvides descansar. 💜</p></header>
+<main>
+<div id="login" class="card"><input id="code" type="password" placeholder="Código secreto (mínimo 12 caracteres)"><p></p><button class="main" id="go">Entrar</button></div>
+<div id="app" hidden>
+<p id="st">Cargando…</p><div class="tabs" id="tabs"></div><h2 id="day"></h2><div id="list"></div>
+<p><button class="main" id="add">+ Agregar actividad</button></p>
+<div class="card" id="stats"></div>
+<p id="imp" hidden>Horario vacío. Importa el archivo inicial:<input type="file" id="file" accept=".json"></p>
+</div></main>
+<dialog id="dlg"><input id="t" placeholder="Actividad" maxlength="60">
+<select id="c"></select><label>Inicio<input type="time" id="a"></label><label>Fin<input type="time" id="b"></label>
+<button class="main" id="save">Guardar</button><button id="del">Borrar</button><button id="x">Cancelar</button></dialog>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="config.js"></script>
+<script>
+const $=i=>document.getElementById(i),D=['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
+const C={Clases:'#3b6fd4',Estudio:'#7c3aed',Descanso:'#2f9e6b',Dormir:'#44337a',Iglesia:'#9d174d',Camino:'#c2671a',Rutina:'#b08900'};
+let day=(new Date().getDay()+6)%7,items={},ref,cur;
+Object.keys(C).forEach(k=>$('c').add(new Option(k)));
+const mins=s=>{const[h,m]=s.split(':');return +h*60+ +m};
+const dur=i=>(mins(i.b)-mins(i.a)+1440)%1440;
+function draw(){
+ const all=Object.entries(items);
+ $('tabs').innerHTML='';
+ D.forEach((n,d)=>{const b=document.createElement('button');b.textContent=n+(all.some(([,i])=>i.d===d&&i.c==='Iglesia')?' ⛪':'');b.className=d===day?'on':'';b.onclick=()=>{day=d;draw()};$('tabs').append(b)});
+ const today=all.filter(([,i])=>i.d===day).sort((x,y)=>x[1].a.localeCompare(y[1].a));
+ $('day').textContent=D[day]+(today.some(([,i])=>i.c==='Iglesia')?' · Día de iglesia ⛪':'');
+ $('list').innerHTML='';
+ today.forEach(([id,i])=>{const b=document.createElement('button');b.className='it';b.style.borderLeftColor=C[i.c];b.textContent=i.a+' – '+i.b+'  ·  '+i.t;b.onclick=()=>edit(id);$('list').append(b)});
+ const h=(c,list)=>(list.filter(([,i])=>i.c===c).reduce((s,[,i])=>s+dur(i),0)/60).toFixed(1);
+ $('stats').innerHTML='<b>Tu tiempo (horas: este día / semana)</b>'+['Estudio','Descanso','Dormir'].map(c=>`<div>${c}: ${h(c,today)} / ${h(c,all)}</div>`).join('');
+}
+function edit(id){cur=id;const i=items[id]||{t:'',c:'Estudio',a:'19:00',b:'20:00'};for(const k of['t','c','a','b'])$(k).value=i[k];$('del').hidden=!items[id];$('dlg').showModal()}
+const fail=e=>{$('st').textContent='Error: '+e.message};
+const write=o=>ref.set({items:o},{merge:true}).catch(fail);
+$('add').onclick=()=>edit('i'+Date.now()+Math.floor(Math.random()*1000));
+$('save').onclick=()=>{if(!$('a').value||!$('b').value)return;write({[cur]:{d:day,t:$('t').value||$('c').value,c:$('c').value,a:$('a').value,b:$('b').value}});$('dlg').close()};
+$('del').onclick=()=>{write({[cur]:firebase.firestore.FieldValue.delete()});$('dlg').close()};
+$('x').onclick=()=>$('dlg').close();
+$('file').onchange=async e=>write(JSON.parse(await e.target.files[0].text()));
+async function open(code){
+ const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(code)))].map(x=>x.toString(16).padStart(2,'0')).join('');
+ firebase.initializeApp(FIREBASE_CONFIG);
+ ref=firebase.firestore().collection('horarios').doc(hash);
+ $('login').hidden=true;$('app').hidden=false;
+ ref.onSnapshot({includeMetadataChanges:true},s=>{items=(s.data()||{}).items||{};$('st').textContent=s.metadata.hasPendingWrites?'Guardando…':s.metadata.fromCache?'Sin confirmar (revisa tu conexión)':'Sincronizado 💜';$('imp').hidden=s.metadata.fromCache||Object.keys(items).length>0;draw()},fail);
+}
+$('go').onclick=()=>{const v=$('code').value.trim();if(v.length<12)return alert('Usa al menos 12 caracteres');localStorage.setItem('code',v);open(v)};
+if(localStorage.getItem('code'))open(localStorage.getItem('code'));
+</script></body></html>
